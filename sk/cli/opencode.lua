@@ -34,30 +34,38 @@ function M.sessions()
     end
   end
 
-  -- Probe all ports for a PID to find the one serving the opencode API
+  -- Only the v1 API exposes the TUI routes used by this backend.
   ---@param pid_ports number[]
   ---@return number?
   local function find_api_port(pid_ports)
     for _, port in ipairs(pid_ports) do
-      local result = Util.exec(
-        { "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "http://localhost:" .. port .. "/app" },
+      local _, body = Util.exec(
+        { "curl", "-fs", "--max-time", "1", ("http://localhost:%d/global/health"):format(port) },
         { notify = false }
       )
-      if result and result[1] == "200" then
-        return port
+      if body then
+        local ok, health = pcall(vim.json.decode, body)
+        if
+          ok
+          and type(health) == "table"
+          and health.healthy == true
+          and type(health.version) == "string"
+          and health.version:match("^1%.")
+        then
+          return port
+        end
       end
     end
-    return nil
   end
 
   -- Find opencode processes and match with the correct API port
   local ret = {} ---@type sidekick.cli.session.State[]
 
   for pid, pid_ports in pairs(ports) do
-    local api_port = find_api_port(pid_ports)
-    if api_port then
-      local proc = vim.api.nvim_get_proc(pid)
-      if proc and proc.name == "opencode" then
+    local proc = vim.api.nvim_get_proc(pid)
+    if proc and proc.name == "opencode" then
+      local api_port = find_api_port(pid_ports)
+      if api_port then
         ret[#ret + 1] = {
           id = "opencode-" .. pid,
           pid = pid,
